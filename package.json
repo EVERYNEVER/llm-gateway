@@ -1,0 +1,12 @@
+{
+  "name": "llm-gateway",
+  "version": "1.0.0",
+  "description": "Cloudflare Pages LLM Gateway — 统一大模型 API 网关",
+  "scripts": {
+    "dev": "wrangler pages dev public --binding OPENAI_API_KEY=sk-test --binding ANTHROPIC_API_KEY=sk-ant-test --binding GATEWAY_KEY=test-key --binding ADMIN_PASSWORD=admin --kv GATEWAY_CONFIG",
+    "deploy": "wrangler pages deploy public"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

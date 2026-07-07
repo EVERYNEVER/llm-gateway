@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Gateway 管理</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, 'Segoe UI', sans-serif; max-width: 640px; margin: 40px auto; padding: 0 20px; background: #f5f5f7; color: #1d1d1f; }
+  h1 { font-size: 1.6rem; font-weight: 700; margin-bottom: 4px; }
+  .desc { color: #86868b; margin-top: 0; margin-bottom: 24px; }
+  .card { background: #fff; border-radius: 12px; padding: 20px 24px; margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h3 { margin: 0 0 16px; font-weight: 600; font-size: 1rem; }
+  label { display: block; font-size: .85rem; color: #555; margin-bottom: 4px; margin-top: 14px; }
+  label:first-child { margin-top: 0; }
+  input, textarea { width: 100%; padding: 8px 10px; border: 1px solid #d2d2d7; border-radius: 6px; font-size: 14px; font-family: monospace; outline: none; transition: border-color .15s; }
+  input:focus, textarea:focus { border-color: #007aff; box-shadow: 0 0 0 3px rgba(0,122,255,.15); }
+  textarea { resize: vertical; min-height: 60px; }
+  .hint { font-size: .78rem; color: #86868b; margin-top: 4px; }
+  .row { display: flex; gap: 12px; align-items: flex-end; }
+  .row > * { flex: 1; }
+  .badge { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 10px; background: #e8e8ed; color: #555; }
+  .badge.kv { background: #d1f0d1; color: #1a6b1a; }
+  .badge.env { background: #d1e0f0; color: #1a4b6b; }
+  button { padding: 10px 20px; border: none; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; transition: opacity .15s; }
+  button.primary { background: #007aff; color: #fff; }
+  button.primary:hover { opacity: .85; }
+  button.danger { background: #ff3b30; color: #fff; }
+  button.danger:hover { opacity: .85; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  #msg { margin-top: 12px; padding: 10px 14px; border-radius: 8px; display: none; font-size: .9rem; }
+  #msg.success { display: block; background: #d1f0d1; color: #1a6b1a; }
+  #msg.error { display: block; background: #fdd; color: #a22; }
+  #msg.loading { display: block; background: #e8e8ed; color: #555; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; }
+  .src-tag { float: right; }
+</style>
+</head>
+<body>
+<h1>LLM Gateway 管理</h1>
+<p class="desc">运行时配置会保存到 KV 并立即生效，覆盖环境变量默认值</p>
+
+<div id="msg"></div>
+
+<div class="card">
+  <h3>API 密钥 <span class="badge kv">KV 运行时</span></h3>
+  <div class="row">
+    <div><label>OpenAI API Key</label><input id="k_OPENAI_API_KEY" type="password" placeholder="sk-..."></div>
+    <div><label>Anthropic API Key</label><input id="k_ANTHROPIC_API_KEY" type="password" placeholder="sk-ant-..."></div>
+  </div>
+  <label>自定义模型 API Key</label>
+  <input id="k_CUSTOM_API_KEY" type="password" placeholder="可选，被 EXTRA_MODELS 引用">
+</div>
+
+<div class="card">
+  <h3>安全 <span class="badge kv">KV 运行时</span></h3>
+  <div class="row">
+    <div><label>网关认证密钥 (GATEWAY_KEY)</label><input id="k_GATEWAY_KEY" type="password" placeholder="客户端调用时需 Bearer 此值"></div>
+    <div><label>管理员密码 (ADMIN_PASSWORD)</label><input id="k_ADMIN_PASSWORD" type="password" placeholder="访问 /admin/ 需要此密码"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>自定义模型 <span class="badge kv">KV 运行时</span></h3>
+  <label>EXTRA_MODELS</label>
+  <textarea id="k_EXTRA_MODELS" placeholder="deepseek-chat=https://api.deepseek.com/v1=DEEPSEEK_KEY, ..."></textarea>
+  <div class="hint">格式: 模型名=API地址=环境变量名，多个逗号分隔</div>
+</div>
+
+<div class="card" style="background:#f0f0f5">
+  <h3>环境变量（只读，Dashboard 设置） <span class="badge env">Env</span></h3>
+  <div id="envDisplay"></div>
+</div>
+
+<div class="actions">
+  <button class="primary" id="btnSave" onclick="save()">保存到 KV</button>
+  <button class="danger" onclick="clearKV()">清除 KV 配置</button>
+  <button onclick="location.href='/'">返回首页</button>
+</div>
+
+<script>
+async function api(method, data) {
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (data) opts.body = JSON.stringify(data);
+  const resp = await fetch('/admin/config', opts);
+  return resp.json();
+}
+
+function msg(text, type) {
+  const el = document.getElementById('msg');
+  el.textContent = text; el.className = type; el.style.display = 'block';
+}
+
+async function load() {
+  msg('正在加载...', 'loading');
+  const data = await api('GET');
+  const e = data.env || {};
+  const r = data.runtime || {};
+
+  // 填充运行时字段
+  for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GATEWAY_KEY', 'ADMIN_PASSWORD', 'EXTRA_MODELS', 'CUSTOM_API_KEY']) {
+    const el = document.getElementById('k_' + key);
+    if (el) el.value = r[key] || '';
+  }
+
+  // 显示环境变量（只读）
+  const ed = document.getElementById('envDisplay');
+  ed.innerHTML = Object.entries(e).map(([k, v]) =>
+    `<div style="margin:4px 0"><strong>${k}</strong>: ${v ? (k.includes('KEY') || k.includes('PASSWORD') ? '••••••' : v) : '<span style="color:#aaa">未设置</span>'}</div>`
+  ).join('');
+
+  if (!data.hasKV) {
+    msg('⚠ KV 命名空间未绑定，保存功能不可用。请先在 Pages Dashboard 绑定 GATEWAY_CONFIG。', 'error');
+    document.getElementById('btnSave').disabled = true;
+  } else {
+    msg('配置已加载' + (Object.keys(r).length ? '（KV 中有 ' + Object.keys(r).length + ' 项覆盖）' : '（全部使用环境变量）'), 'success');
+  }
+}
+
+async function save() {
+  const btn = document.getElementById('btnSave');
+  btn.disabled = true;
+  msg('保存中...', 'loading');
+  const data = {};
+  for (const key of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GATEWAY_KEY', 'ADMIN_PASSWORD', 'EXTRA_MODELS', 'CUSTOM_API_KEY']) {
+    const el = document.getElementById('k_' + key);
+    if (el && el.value.trim()) data[key] = el.value.trim();
+  }
+  const result = await api('POST', data);
+  if (result.ok) {
+    msg('已保存 ' + result.saved.length + ' 项，立即生效 ✓', 'success');
+  } else {
+    msg('保存失败: ' + (result.error || '未知错误'), 'error');
+  }
+  btn.disabled = false;
+}
+
+async function clearKV() {
+  if (!confirm('确认清除所有 KV 运行时配置？将恢复使用环境变量默认值。')) return;
+  msg('清除中...', 'loading');
+  const result = await api('POST', {});
+  if (result.ok) {
+    msg('已清除 KV 配置 ✓', 'success');
+    load();
+  } else {
+    msg('清除失败: ' + (result.error || '未知错误'), 'error');
+  }
+}
+
+load();
+</script>
+</body>
+</html>
